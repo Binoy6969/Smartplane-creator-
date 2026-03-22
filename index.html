@@ -1,0 +1,383 @@
+// ✅ ULTIMATE SINGLE FILE FLOOR PLAN APP (FINAL)
+
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() => runApp(const App());
+
+/* ================= ENUM ================= */
+
+enum Mode { move, wall, room }
+enum Unit { meter, feet, inch }
+
+/* ================= MODELS ================= */
+
+class Room {
+  Offset pos;
+  double w, h;
+  String label;
+
+  Room({required this.pos, this.w = 120, this.h = 120, this.label = "Room"});
+
+  Map<String, dynamic> toJson() =>
+      {"x": pos.dx, "y": pos.dy, "w": w, "h": h, "l": label};
+
+  static Room fromJson(Map j) =>
+      Room(pos: Offset(j["x"], j["y"]), w: j["w"], h: j["h"], label: j["l"]);
+}
+
+class Wall {
+  Offset s, e;
+  Wall(this.s, this.e);
+
+  Map<String, dynamic> toJson() =>
+      {"sx": s.dx, "sy": s.dy, "ex": e.dx, "ey": e.dy};
+
+  static Wall fromJson(Map j) =>
+      Wall(Offset(j["sx"], j["sy"]), Offset(j["ex"], j["ey"]));
+}
+
+/* ================= APP ================= */
+
+class App extends StatelessWidget {
+  const App({super.key});
+
+  @override
+  Widget build(BuildContext c) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.blue),
+      home: const Editor(),
+    );
+  }
+}
+
+/* ================= EDITOR ================= */
+
+class Editor extends StatefulWidget {
+  const Editor({super.key});
+
+  @override
+  State<Editor> createState() => _EditorState();
+}
+
+class _EditorState extends State<Editor> {
+  List<Room> rooms = [];
+  List<Wall> walls = [];
+
+  Mode mode = Mode.move;
+  Unit unit = Unit.feet;
+
+  double scaleFactor = 10;
+  Offset? start;
+
+  /* ================= HELPERS ================= */
+
+  void showMsg(String msg) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  String formatLength(double px) {
+    double v = px / scaleFactor;
+    switch (unit) {
+      case Unit.meter:
+        return "${v.toStringAsFixed(2)} m";
+      case Unit.feet:
+        return "${(v * 3.28084).toStringAsFixed(2)} ft";
+      case Unit.inch:
+        return "${(v * 39.37).toStringAsFixed(1)} in";
+    }
+  }
+
+  String area(Room r) {
+    double a = (r.w * r.h) / (scaleFactor * scaleFactor);
+    switch (unit) {
+      case Unit.meter:
+        return "${a.toStringAsFixed(2)} m²";
+      case Unit.feet:
+        return "${(a * 10.76).toStringAsFixed(2)} ft²";
+      case Unit.inch:
+        return "${(a * 1550).toStringAsFixed(0)} in²";
+    }
+  }
+
+  /* ================= INPUT ================= */
+
+  Future<double?> inputLength() async {
+    TextEditingController c = TextEditingController();
+    return showDialog<double>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Wall Length"),
+        content: TextField(
+          controller: c,
+          keyboardType: TextInputType.number,
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
+          TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, double.tryParse(c.text)),
+              child: const Text("OK")),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> inputRoom() async {
+    TextEditingController c = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Room Name"),
+        content: TextField(controller: c),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
+          TextButton(onPressed: () => Navigator.pop(context, c.text), child: const Text("OK")),
+        ],
+      ),
+    );
+  }
+
+  /* ================= ACTION ================= */
+
+  Future<void> tap(Offset p) async {
+    if (mode == Mode.wall) {
+      if (start == null) {
+        start = p;
+        showMsg("Select end point");
+      } else {
+        double? len = await inputLength();
+        if (len == null || len <= 0) return;
+
+        Offset dir = p - start!;
+        if (dir.distance == 0) return;
+
+        Offset end = start! + (dir / dir.distance) * (len * scaleFactor);
+
+        setState(() {
+          walls.add(Wall(start!, end));
+          start = null;
+        });
+      }
+    }
+
+    if (mode == Mode.room) {
+      String? name = await inputRoom();
+      setState(() {
+        rooms.add(Room(pos: p, label: name ?? "Room"));
+      });
+    }
+  }
+
+  /* ================= SAVE ================= */
+
+  Future save() async {
+    final p = await SharedPreferences.getInstance();
+    p.setString(
+        "data",
+        jsonEncode({
+          "r": rooms.map((e) => e.toJson()).toList(),
+          "w": walls.map((e) => e.toJson()).toList()
+        }));
+    showMsg("Saved");
+  }
+
+  Future load() async {
+    final p = await SharedPreferences.getInstance();
+    final d = p.getString("data");
+    if (d == null) return;
+
+    final j = jsonDecode(d);
+
+    setState(() {
+      rooms = (j["r"] as List).map((e) => Room.fromJson(e)).toList();
+      walls = (j["w"] as List).map((e) => Wall.fromJson(e)).toList();
+    });
+
+    showMsg("Loaded");
+  }
+
+  /* ================= UI ================= */
+
+  @override
+  Widget build(BuildContext c) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("ULTIMATE Floor Plan"),
+        actions: [
+          PopupMenuButton<Unit>(
+            onSelected: (u) => setState(() => unit = u),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: Unit.meter, child: Text("Meter")),
+              PopupMenuItem(value: Unit.feet, child: Text("Feet")),
+              PopupMenuItem(value: Unit.inch, child: Text("Inch")),
+            ],
+          ),
+          IconButton(icon: const Icon(Icons.save), onPressed: save),
+          IconButton(icon: const Icon(Icons.folder_open), onPressed: load),
+        ],
+      ),
+
+      body: GestureDetector(
+        onTapDown: (d) => tap(d.localPosition),
+        child: Stack(
+          children: [
+            CustomPaint(
+              size: Size.infinite,
+              painter: Grid(),
+              foregroundPainter: WallPainter(walls, formatLength),
+            ),
+            ...rooms.map((r) => RoomWidget(r, area, () => setState(() {})))
+          ],
+        ),
+      ),
+
+      bottomNavigationBar: Container(
+        height: 60,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5)],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            tool(Icons.open_with, Mode.move),
+            tool(Icons.architecture, Mode.wall),
+            tool(Icons.crop_square, Mode.room),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget tool(IconData i, Mode m) {
+    return IconButton(
+      icon: Icon(i, color: mode == m ? Colors.blue : Colors.grey),
+      onPressed: () => setState(() => mode = m),
+    );
+  }
+}
+
+/* ================= GRID ================= */
+
+class Grid extends CustomPainter {
+  @override
+  void paint(Canvas c, Size s) {
+    final p = Paint()..color = Colors.grey.shade300;
+
+    for (double x = 0; x < s.width; x += 25) {
+      c.drawLine(Offset(x, 0), Offset(x, s.height), p);
+    }
+    for (double y = 0; y < s.height; y += 25) {
+      c.drawLine(Offset(0, y), Offset(s.width, y), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_) => false;
+}
+
+/* ================= WALL ================= */
+
+class WallPainter extends CustomPainter {
+  final List<Wall> walls;
+  final String Function(double) format;
+
+  WallPainter(this.walls, this.format);
+
+  @override
+  void paint(Canvas c, Size s) {
+    final p = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 4;
+
+    for (var w in walls) {
+      c.drawLine(w.s, w.e, p);
+
+      final mid = Offset((w.s.dx + w.e.dx) / 2, (w.s.dy + w.e.dy) / 2);
+      final len = (w.s - w.e).distance;
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: format(len),
+          style: const TextStyle(color: Colors.red),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      tp.paint(c, mid);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_) => true;
+}
+
+/* ================= ROOM ================= */
+
+class RoomWidget extends StatefulWidget {
+  final Room r;
+  final String Function(Room) area;
+  final VoidCallback refresh;
+
+  const RoomWidget(this.r, this.area, this.refresh, {super.key});
+
+  @override
+  State<RoomWidget> createState() => _RoomWidgetState();
+}
+
+class _RoomWidgetState extends State<RoomWidget> {
+  @override
+  Widget build(BuildContext c) {
+    return Positioned(
+      left: widget.r.pos.dx,
+      top: widget.r.pos.dy,
+      child: Stack(
+        children: [
+          GestureDetector(
+            onPanUpdate: (d) {
+              setState(() => widget.r.pos += d.delta);
+              widget.refresh();
+            },
+            child: Container(
+              width: widget.r.w,
+              height: widget.r.h,
+              decoration: BoxDecoration(
+                color: Colors.blue.withOpacity(0.3),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.black),
+              ),
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(widget.r.label),
+                    Text(widget.area(widget.r)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: GestureDetector(
+              onPanUpdate: (d) {
+                setState(() {
+                  widget.r.w += d.delta.dx;
+                  widget.r.h += d.delta.dy;
+                });
+                widget.refresh();
+              },
+              child: const Icon(Icons.open_in_full, size: 18),
+            ),
+          )
+        ],
+      ),
+    );
+  }
+}
